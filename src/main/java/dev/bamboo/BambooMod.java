@@ -28,8 +28,12 @@ public final class BambooMod implements ClientModInitializer {
     private BlockPos aimed;
     private void aim(Vec3d point) {
         Vec3d d = point.subtract(mc.player.getEyePos());
-        mc.player.setYaw((float)Math.toDegrees(Math.atan2(-d.x, d.z)));
-        mc.player.setPitch((float)-Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));
+        float yaw = (float)Math.toDegrees(Math.atan2(-d.x, d.z));
+        float pitch = (float)-Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z)));
+        float dy = net.minecraft.util.math.MathHelper.wrapDegrees(yaw - mc.player.getYaw());
+        float dp = pitch - mc.player.getPitch();
+        mc.player.setYaw(mc.player.getYaw() + net.minecraft.util.math.MathHelper.clamp(dy, -6.0f, 6.0f));
+        mc.player.setPitch(net.minecraft.util.math.MathHelper.clamp(mc.player.getPitch() + net.minecraft.util.math.MathHelper.clamp(dp, -6.0f, 6.0f), -90.0f, 90.0f));
     }
     public static void serverUpdate(BlockPos pos, net.minecraft.block.BlockState state) {
         if (pos.equals(awaiting)) { confirmed = state.isOf(Blocks.BAMBOO) || state.isOf(Blocks.BAMBOO_SAPLING); rejected = !confirmed; }
