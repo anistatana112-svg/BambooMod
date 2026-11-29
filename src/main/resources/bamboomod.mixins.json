@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "dev.bamboo.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ClientWorldMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
