@@ -25,6 +25,12 @@ public final class BambooMod implements ClientModInitializer {
     private static BlockPos awaiting;
     private static boolean confirmed, rejected;
     private long deadline;
+    private BlockPos aimed;
+    private void aim(Vec3d point) {
+        Vec3d d = point.subtract(mc.player.getEyePos());
+        mc.player.setYaw((float)Math.toDegrees(Math.atan2(-d.x, d.z)));
+        mc.player.setPitch((float)-Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));
+    }
     public static void serverUpdate(BlockPos pos, net.minecraft.block.BlockState state) {
         if (pos.equals(awaiting)) { confirmed = state.isOf(Blocks.BAMBOO) || state.isOf(Blocks.BAMBOO_SAPLING); rejected = !confirmed; }
     }
@@ -51,9 +57,9 @@ public final class BambooMod implements ClientModInitializer {
         if (mc.player != null) mc.player.sendMessage(Text.literal("[BambooMod] " + text), false);
     }
     private int error(String text) { msg(text); return 0; }
-    private void reset() { running = false; awaiting = null; pending.clear(); first = null; second = null; }
+    private void reset() { running = false; awaiting = null; aimed = null; pending.clear(); first = null; second = null; }
     private void syncWorld() { if (world != mc.world) { reset(); world = mc.world; } }
-    private void stop(String reason) { running = false; awaiting = null; pending.clear(); msg(reason); }
+    private void stop(String reason) { running = false; awaiting = null; aimed = null; pending.clear(); msg(reason); }
     private int mark(boolean one) {
         syncWorld();
         if (world == null || !(mc.crosshairTarget instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK)
@@ -61,7 +67,7 @@ public final class BambooMod implements ClientModInitializer {
         BlockPos pos = hit.getBlockPos().toImmutable();
         BlockPos other = one ? second : first;
         if (other != null && other.getY() != pos.getY()) return error("Углы должны быть на одинаковом уровне Y. Используйте /bam clear для сброса.");
-        running = false; awaiting = null; pending.clear();
+        running = false; awaiting = null; aimed = null; pending.clear();
         if (one) first = pos; else second = pos;
         msg("Угол " + (one ? 1 : 2) + ": " + pos.toShortString()); return 1;
     }
@@ -78,7 +84,7 @@ public final class BambooMod implements ClientModInitializer {
         for (int x = Math.min(first.getX(), second.getX()); x <= Math.max(first.getX(), second.getX()); x++)
             for (int z = Math.min(first.getZ(), second.getZ()); z <= Math.max(first.getZ(), second.getZ()); z++)
                 pending.add(new BlockPos(x, first.getY(), z));
-        running = true; cooldown = attempts = skipped = 0;
+        aimed = null; running = true; cooldown = attempts = skipped = 0;
         msg("Запущено: " + pending.size() + " мест. Подходите к недоступным участкам."); return 1;
     }
     private void tick(MinecraftClient client) {
@@ -93,7 +99,6 @@ public final class BambooMod implements ClientModInitializer {
         if (!mc.player.getMainHandStack().isOf(Items.BAMBOO)) { stop("Бамбук закончился или убран из руки."); return; }
         if (mc.currentScreen != null || mc.player.isUsingItem()) return;
         if (cooldown > 0) { cooldown--; return; }
-        cooldown = DELAY - 1;
         Vec3d eye = mc.player.getEyePos();
         double range = mc.player.getBlockInteractionRange();
         Iterator<BlockPos> it = pending.iterator();
@@ -108,9 +113,20 @@ public final class BambooMod implements ClientModInitializer {
             }
             BlockHitResult hit = world.raycast(new RaycastContext(eye, top.add(0, -0.001, 0), RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, mc.player));
             if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(ground) || hit.getSide() != Direction.UP) continue;
+            if (!ground.equals(aimed)) {
+                aim(top);
+                aimed = ground;
+                return;
+            }
+            if (!(mc.crosshairTarget instanceof BlockHitResult actual) || actual.getType() != HitResult.Type.BLOCK || !actual.getBlockPos().equals(ground) || actual.getSide() != Direction.UP) {
+                aim(top);
+                return;
+            }
+            aimed = null;
+            cooldown = DELAY - 1;
             it.remove(); attempts++;
-            awaiting = plant; confirmed = rejected = false; deadline = System.nanoTime() + 2_000_000_000L;
-            if (mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, hit).isAccepted()) mc.player.swingHand(Hand.MAIN_HAND);
+            awaiting = plant; confirmed = rejected = false; deadline = System.nanoTime() + 5_000_000_000L;
+            if (mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, actual).isAccepted()) mc.player.swingHand(Hand.MAIN_HAND);
             else { stop("Взаимодействие отклонено."); return; }
             break;
         }
