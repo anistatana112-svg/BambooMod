@@ -22,6 +22,12 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.lit
 public final class BambooMod implements ClientModInitializer {
     private static final int LIMIT = 4096, DELAY = 4;
     private BlockPos first, second;
+    private static BlockPos awaiting;
+    private static boolean confirmed, rejected;
+    private long deadline;
+    public static void serverUpdate(BlockPos pos, net.minecraft.block.BlockState state) {
+        if (pos.equals(awaiting)) { confirmed = state.isOf(Blocks.BAMBOO) || state.isOf(Blocks.BAMBOO_SAPLING); rejected = !confirmed; }
+    }
     private ClientWorld world;
     private final List<BlockPos> pending = new ArrayList<>();
     private boolean running;
@@ -33,6 +39,7 @@ public final class BambooMod implements ClientModInitializer {
             dispatcher.register(literal("bam1").executes(c -> mark(true)));
             dispatcher.register(literal("bam2").executes(c -> mark(false)));
             dispatcher.register(literal("bam")
+                .then(literal("github").executes(c -> { mc.player.sendMessage(Text.literal("GitHub: https://github.com/anistatana112-svg/BambooMod").styled(style -> style.withClickEvent(new net.minecraft.text.ClickEvent.OpenUrl(java.net.URI.create("https://github.com/anistatana112-svg/BambooMod"))).withUnderline(true)), false); return 1; }))
                 .then(literal("start").executes(c -> start()))
                 .then(literal("stop").executes(c -> { stop("Остановлено."); return 1; }))
                 .then(literal("clear").executes(c -> { reset(); msg("Выделение сброшено."); return 1; }))
@@ -44,9 +51,9 @@ public final class BambooMod implements ClientModInitializer {
         if (mc.player != null) mc.player.sendMessage(Text.literal("[BambooMod] " + text), false);
     }
     private int error(String text) { msg(text); return 0; }
-    private void reset() { running = false; pending.clear(); first = null; second = null; }
+    private void reset() { running = false; awaiting = null; pending.clear(); first = null; second = null; }
     private void syncWorld() { if (world != mc.world) { reset(); world = mc.world; } }
-    private void stop(String reason) { running = false; pending.clear(); msg(reason); }
+    private void stop(String reason) { running = false; awaiting = null; pending.clear(); msg(reason); }
     private int mark(boolean one) {
         syncWorld();
         if (world == null || !(mc.crosshairTarget instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK)
@@ -54,7 +61,7 @@ public final class BambooMod implements ClientModInitializer {
         BlockPos pos = hit.getBlockPos().toImmutable();
         BlockPos other = one ? second : first;
         if (other != null && other.getY() != pos.getY()) return error("Углы должны быть на одинаковом уровне Y. Используйте /bam clear для сброса.");
-        running = false; pending.clear();
+        running = false; awaiting = null; pending.clear();
         if (one) first = pos; else second = pos;
         msg("Угол " + (one ? 1 : 2) + ": " + pos.toShortString()); return 1;
     }
@@ -78,6 +85,11 @@ public final class BambooMod implements ClientModInitializer {
         syncWorld();
         if (!running || world == null || mc.player == null || mc.interactionManager == null) return;
         if (!mc.player.isAlive() || mc.player.isSpectator()) { stop("Посадка прекращена."); return; }
+        if (awaiting != null) {
+            if (rejected || (!confirmed && System.nanoTime() >= deadline)) { stop("Сервер не подтвердил посадку. /bam start для повтора."); return; }
+            if (!confirmed) return;
+            awaiting = null; cooldown = DELAY;
+        }
         if (!mc.player.getMainHandStack().isOf(Items.BAMBOO)) { stop("Бамбук закончился или убран из руки."); return; }
         if (mc.currentScreen != null || mc.player.isUsingItem()) return;
         if (cooldown > 0) { cooldown--; return; }
@@ -97,9 +109,12 @@ public final class BambooMod implements ClientModInitializer {
             BlockHitResult hit = world.raycast(new RaycastContext(eye, top.add(0, -0.001, 0), RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, mc.player));
             if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(ground) || hit.getSide() != Direction.UP) continue;
             it.remove(); attempts++;
+            awaiting = plant; confirmed = rejected = false; deadline = System.nanoTime() + 2_000_000_000L;
             if (mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, hit).isAccepted()) mc.player.swingHand(Hand.MAIN_HAND);
+            else { stop("Взаимодействие отклонено."); return; }
             break;
         }
-        if (pending.isEmpty()) stop("Обход завершён. Попыток: " + attempts + ", пропущено: " + skipped + ". Сервер подтверждает посадку самостоятельно.");
+        if (awaiting == null && !pending.isEmpty()) { stop("Нет доступных мест. Подойдите к участку и используйте /bam start."); return; }
+        if (awaiting == null && pending.isEmpty()) stop("Обход завершён. Попыток: " + attempts + ", пропущено: " + skipped + ". Сервер подтверждает посадку самостоятельно.");
     }
 }
